@@ -1,0 +1,119 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum EquipmentStatus {
+  AVAILABLE
+  DAMAGED
+  MAINTENANCE
+}
+
+model Profile {
+  id            BigInt         @id @default(autoincrement())
+  authId        String         @unique @db.Uuid // เก็บ User ID จาก Supabase Auth
+  email         String         @unique
+  fullName      String
+  department    String         @default("ฝ่ายวิจัย")
+  faculty       String         @default("คณะแพทยศาสตร์")
+  tel           String         @default("")
+  role          Role           @default(USER)
+  createdAt     DateTime       @default(now())
+  lastActiveAt  DateTime?
+  deletedAt     DateTime?
+  bookings      Booking[]
+  notifications Notification[]
+}
+
+model MeetingRoom {
+  id                BigInt                 @id @default(autoincrement())
+  roomNumber        String                 @unique
+  roomName          String
+  roomDetail        String?
+  imageUrl          String?
+  buildingName      String                 @default("อาคารเวชวิชาคาร")
+  floor             String
+  capacity          Int
+  isAvailable       Boolean                @default(true)
+  unavailableMsg    String?
+  damagedEquipments String?
+  damagedList       String[]               @default([])
+  createdAt         DateTime               @default(now())
+  deletedAt         DateTime?
+  bookings          Booking[]
+  roomEquipments    MeetingRoomEquipment[]
+}
+
+model Equipment {
+  id             BigInt                 @id @default(autoincrement())
+  name           String                 @unique
+  unit           String                 @default("ชิ้น")
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+  roomEquipments MeetingRoomEquipment[]
+}
+
+model MeetingRoomEquipment {
+  id          BigInt          @id @default(autoincrement())
+  roomId      BigInt
+  equipmentId BigInt
+  quantity    Int             @default(1)
+  status      EquipmentStatus @default(AVAILABLE)
+  note        String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  room        MeetingRoom     @relation(fields: [roomId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  equipment   Equipment       @relation(fields: [equipmentId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([roomId, equipmentId])
+  @@index([roomId])
+  @@index([equipmentId])
+}
+
+model Booking {
+  id             BigInt      @id @default(autoincrement())
+  roomId         BigInt
+  room           MeetingRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  userId         BigInt
+  user           Profile     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  startTime      DateTime
+  endTime        DateTime
+  subject        String
+  projectManager String
+  tools          String?
+  otherDetails   String?
+  tel            String
+  createdAt      DateTime    @default(now())
+  status         String      @default("PENDING")
+  rejectReason   String?
+}
+
+model Notification {
+  id        BigInt    @id @default(autoincrement())
+  userId    BigInt
+  user      Profile   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  type      String   @default("INFO")
+  link      String?
+  isRead    Boolean  @default(false)
+  readAt    DateTime?
+  createdAt DateTime @default(now())
+}
+
+model Holiday {
+  id        String   @id @default(cuid())
+  date      String   @unique // เก็บในรูปแบบ YYYY-MM-DD เช่น "2026-12-10"
+  name      String   // ชื่อวันหยุด เช่น "วันรัฐธรรมนูญ"
+  createdAt DateTime @default(now())
+}

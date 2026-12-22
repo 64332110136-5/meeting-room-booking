@@ -1,0 +1,165 @@
+'use client';
+
+import { useState } from 'react';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { toast } from 'sonner';
+import { PackagePlus } from 'lucide-react';
+import { RoomType } from '@/components/RoomStatusPopup';
+
+export function AddEquipmentDialog({
+  open,
+  onClose,
+  rooms,
+  onCreated,
+}: {
+  open: boolean;
+  onClose: () => void;
+  rooms: RoomType[];
+  onCreated: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [unit, setUnit] = useState('ชิ้น');
+  const [targetRoomId, setTargetRoomId] = useState('');
+  const [quantity, setQuantity] = useState(1);
+  const [saving, setSaving] = useState(false);
+
+  const resetForm = () => {
+    setName('');
+    setUnit('ชิ้น');
+    setTargetRoomId('');
+    setQuantity(1);
+  };
+
+  const handleClose = () => {
+    if (saving) return;
+    resetForm();
+    onClose();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = name.trim();
+    const trimmedUnit = unit.trim() || 'ชิ้น';
+
+    if (!trimmedName) {
+      toast.error('กรุณากรอกชื่ออุปกรณ์');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const eqRes = await fetch('/api/equipments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: trimmedName, unit: trimmedUnit }),
+      });
+      const eqData = await eqRes.json();
+
+      if (!eqRes.ok) {
+        toast.error(eqData.error || 'เพิ่มอุปกรณ์ลงตาราง Equipment ไม่สำเร็จ');
+        return;
+      }
+
+      if (targetRoomId) {
+        const assignRes = await fetch(`/api/rooms/${targetRoomId}/equipments`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            equipmentId: eqData.id,
+            quantity: Math.max(1, quantity),
+          }),
+        });
+        const assignData = await assignRes.json();
+
+        if (!assignRes.ok) {
+          toast.warning(
+            `บันทึก "${eqData.name}" (#${eqData.id}) ลงตาราง Equipment แล้ว แต่ดึงเข้าห้องไม่สำเร็จ: ${assignData.error || ''}`
+          );
+          onCreated();
+          resetForm();
+          onClose();
+          return;
+        }
+
+        const roomName = rooms.find((room) => room.id === targetRoomId)?.roomName || '';
+        toast.success(
+          `เพิ่ม "${eqData.name}" (#${eqData.id}) และดึงเข้า ${roomName} (${Math.max(1, quantity)} ${eqData.unit}) เรียบร้อยแล้ว`
+        );
+      } else {
+        toast.success(
+          `เพิ่ม "${eqData.name}" (#${eqData.id}) ลงตาราง Equipment เรียบร้อยแล้ว`
+        );
+      }
+
+      onCreated();
+      resetForm();
+      onClose();
+    } catch {
+      toast.error('เกิดข้อผิดพลาดในการบันทึกข้อมูล');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && handleClose()}>
+      <DialogContent className="rounded-3xl bg-[#FFFDF9] border-[#F0E2D3] max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-[#4A403A]">
+            <PackagePlus className="w-5 h-5 text-[#F08A5D]" />
+            เพิ่มอุปกรณ์ชนิดใหม่เข้าตาราง Equipment
+          </DialogTitle>
+          <DialogDescription className="text-xs text-[#8C7A6E]">
+            อุปกรณ์จะถูกบันทึกเพื่อสร้างรหัส ID และสามารถเลือกดึงเข้าห้องประชุมได้ทันทีหรือเพิ่มภายหลังก็ได้
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmit} className="space-y-3.5 py-2">
+          <div>
+            <Label className="text-xs text-[#6D5D53]">ชื่ออุปกรณ์ *</Label>
+            <Input required value={name} onChange={(e) => setName(e.target.value)} placeholder="เช่น Smart TV 75 นิ้ว" className="rounded-xl mt-1 bg-white" />
+          </div>
+          <div>
+            <Label className="text-xs text-[#6D5D53]">หน่วยนับ *</Label>
+            <Input required value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="เช่น ชิ้น, เครื่อง, ตัว, ชุด" className="rounded-xl mt-1 bg-white" />
+          </div>
+          <div className="p-3 rounded-2xl bg-[#FDF8F3] border border-[#F0E2D3] space-y-2.5">
+            <div>
+              <Label className="text-xs text-[#6D5D53]">ดึงเข้าห้องประชุมทันที (ไม่บังคับ)</Label>
+              <select value={targetRoomId} onChange={(e) => setTargetRoomId(e.target.value)} className="w-full h-9 px-3 mt-1 rounded-xl border border-[#EBDCCB] bg-white text-xs text-[#4A403A]">
+                <option value="">-- ยังไม่ผูกห้อง (เก็บไว้ในตาราง Equipment ก่อน) --</option>
+                {rooms.map((room) => (
+                  <option key={room.id} value={room.id}>
+                    {room.roomName} ({room.roomNumber})
+                  </option>
+                ))}
+              </select>
+            </div>
+            {targetRoomId && (
+              <div>
+                <Label className="text-xs text-[#6D5D53]">จำนวนที่ใส่ในห้องนี้ *</Label>
+                <Input type="number" min={1} required value={quantity} onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))} className="rounded-xl mt-1 bg-white w-28 text-center" />
+              </div>
+            )}
+          </div>
+          <DialogFooter className="gap-2 pt-2">
+            <Button type="button" variant="ghost" onClick={handleClose} disabled={saving} className="rounded-full">ยกเลิก</Button>
+            <Button type="submit" disabled={saving} className="rounded-full bg-[#F08A5D] hover:bg-[#E07648] text-white">
+              {saving ? 'กำลังบันทึก...' : targetRoomId ? 'บันทึกและเพิ่มเข้าห้อง' : 'บันทึกอุปกรณ์ใหม่'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

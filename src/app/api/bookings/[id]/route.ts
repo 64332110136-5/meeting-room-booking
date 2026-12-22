@@ -1,0 +1,247 @@
+import { NextResponse } from 'next/server';
+import { prisma } from '@/lib/prisma';
+import { createClient } from '@/lib/supabase/server';
+import { isWeekendDay, toDateKey } from '@/lib/holidays';
+
+export async function PATCH(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await params;
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      return NextResponse.json({ error: 'กรุณาเข้าสู่ระบบ' }, { status: 401 });
+    }
+
+    const [profile, existingBooking] = await Promise.all([
+      prisma.profile.findUnique({ where: { id: user.id } }),
+      prisma.booking.findUnique({ where: { id } }),
+    ]);
+
+    if (!existingBooking) {
+      return NextResponse.json({ error: 'ไม่พบรายการจอง' }, { status: 404 });
+    }
+
+    const body = await req.json();
+
+    // =========================================================================
+    // กรณีที่ 1: ผู้ใช้งานทั่วไป (USER) แก้ไขคำขอจองของตนเอง
+    // =========================================================================
+    if (profile?.role !== 'ADMIN') {
+      if (existingBooking.userId !== user.id) {
+        return NextResponse.json({ error: 'คุณไม่มีสิทธิ์แก้ไขรายการจองนี้' }, { status: 403 });
+      }
+
+      // ล็อกไม่ให้แก้ไขหากแอดมินอนุมัติหรือดำเนินการพิจารณาแล้ว
+      if (existingBooking.status !== 'PENDING') {
+        return NextResponse.json(
+          {
+            error:
+              'ไม่สามารถแก้ไขรายการจองได้ เนื่องจากผู้ดูแลระบบได้อนุมัติหรือพิจารณาคำขอนี้แล้ว',
+          },
+          { status: 403 }
+        );
+      }
+
+      const startTime = new Date(body.startTime);
+      const endTime = new Date(body.endTime);
+
+      if (isNaN(startTime.getTime()) || isNaN(endTime.getTime()) || endTime <= startTime) {
+        return NextResponse.json({ error: 'วันและเวลาไม่ถูกต้อง' }, { status: 400 });
+      }
+
+      // ตรวจสอบวันเสาร์-อาทิตย์
+      const weekendCheck = isWeekendDay(startTime);
+      if (weekendCheck.isWeekend) {
+        return NextResponse.json(
+          {
+            error: `ไม่สามารถจองห้องประชุมใน${weekendCheck.dayName}ได้ (เปิดให้บริการเฉพาะวันจันทร์ - วันศุกร์)`,
+          },
+          { status: 400 }
+        );
+      }
+
+      // ตรวจสอบวันหยุดราชการ / วันหยุดพิเศษจากฐานข้อมูล
+      const dateKey = toDateKey(startTime);
+      const holiday = await prisma.holiday.findUnique({ where: { date: dateKey } });
+      if (holiday) {
+        return NextResponse.json(
+          { error: `ไม่สามารถจองในวันหยุดได้ (${holiday.name})` },
+          { status: 400 }
+        );
+      }
+
+      // ตรวจสอบสถานะห้องประชุม
+      const room = await prisma.meetingRoom.findUnique({ where: { id: body.roomId } });
+      if (!room || room.deletedAt) {
+        return NextResponse.json({ error: 'ไม่พบข้อมูลห้องประชุม' }, { status: 404 });
+      }
+      if (!room.isAvailable) {
+        return NextResponse.json(
+          { error: room.unavailableMsg || 'ห้องประชุมนี้ปิดให้บริการชั่วคราว ไม่สามารถจองได้' },
+          { status: 400 }
+        );
+      }
+
+      // ตรวจสอบเวลาจองซ้ำซ้อน (ยกเว้นรายการตัวเอง)
+      const overlapping = await prisma.booking.findFirst({
+        where: {
+          id: { not: id },
+          roomId: body.roomId,
+          status: { in: ['PENDING', 'APPROVED'] },
+          AND: [{ startTime: { lt: endTime } }, { endTime: { gt: startTime } }],
+        },
+      });
+
+      if (overlapping) {
+        return NextResponse.json(
+          { error: `ช่วงเวลาดังกล่าวมีการจอง "${overlapping.subject}" แล้ว กรุณาเลือกเวลาอื่น` },
+          { status: 409 }
+        );
+      }
+
+      const userUpdated = await prisma.booking.update({
+        where: { id },
+        data: {
+          roomId: body.roomId,
+          startTime,
+          endTime,
+          subject: body.subject,
+          projectManager: body.projectManager,
+          tools: body.tools || '',
+          otherDetails: body.otherDetails || '',
+          tel: body.tel,
+        },
+        include: { room: true },
+      });
+
+      return NextResponse.json(userUpdated);
+    }
+
+    // =========================================================================
+    // กรณีที่ 2: ผู้ดูแลระบบ (ADMIN) แก้ไขรายละเอียด หรือกดอนุมัติ / ไม่อนุมัติ
+    // =========================================================================
+    if (body.isEdit) {
+      const startTime = new Date(body.startTime);
+      const endTime = new Date(body.endTime);
+
+      if (isNaN(startTime.getTime()) || isNaN(endTime.getTime()) || endTime <= startTime) {
+        return NextResponse.json({ error: 'วันและเวลาไม่ถูกต้อง' }, { status: 400 });
+      }
+
+      const overlapping = await prisma.booking.findFirst({
+        where: {
+          id: { not: id },
+          roomId: body.roomId,
+          status: { in: ['PENDING', 'APPROVED'] },
+          AND: [{ startTime: { lt: endTime } }, { endTime: { gt: startTime } }],
+        },
+      });
+
+      if (overlapping) {
+        return NextResponse.json(
+          { error: `ช่วงเวลาดังกล่าวทับซ้อนกับรายการ "${overlapping.subject}"` },
+          { status: 409 }
+        );
+      }
+
+      const edited = await prisma.booking.update({
+        where: { id },
+        data: {
+          roomId: body.roomId,
+          startTime,
+          endTime,
+          subject: body.subject,
+          projectManager: body.projectManager,
+          tools: body.tools || '',
+          otherDetails: body.otherDetails || '',
+          tel: body.tel,
+          ...(body.status ? { status: body.status } : {}),
+          rejectReason:
+            body.status === 'REJECTED' ? body.rejectReason || 'ไม่ผ่านการอนุมัติ' : null,
+        },
+        include: { room: true },
+      });
+
+      await prisma.notification.create({
+        data: {
+          userId: edited.userId,
+          title: 'ผู้ดูแลระบบได้แก้ไขข้อมูลการจองของคุณ',
+          message: `รายการจอง "${edited.subject}" (${edited.room.roomName}) ถูกปรับปรุงรายละเอียดโดยผู้ดูแลระบบ`,
+          type: 'INFO',
+          link: '/booking-status',
+        },
+      });
+
+      return NextResponse.json(edited);
+    }
+
+    // กรณี Admin กดอนุมัติ / ไม่อนุมัติตามปกติ
+    const rejectText = body.rejectReason || 'ไม่ผ่านการอนุมัติ';
+    const updated = await prisma.booking.update({
+      where: { id },
+      data: {
+        status: body.status,
+        rejectReason: body.status === 'REJECTED' ? rejectText : null,
+      },
+      include: { room: true },
+    });
+
+    const isApproved = body.status === 'APPROVED';
+    await prisma.notification.create({
+      data: {
+        userId: updated.userId,
+        title: isApproved
+          ? 'อนุมัติการจองห้องประชุมแล้ว (จองสำเร็จ)'
+          : 'คำขอจองห้องประชุมไม่ผ่านการอนุมัติ',
+        message: isApproved
+          ? `คำขอจอง "${updated.room.roomName}" หัวข้อ "${updated.subject}" ได้รับการอนุมัติเรียบร้อยแล้ว`
+          : `คำขอจอง "${updated.room.roomName}" หัวข้อ "${updated.subject}" ไม่ผ่านการอนุมัติ (เหตุผล: ${rejectText})`,
+        type: isApproved ? 'BOOKING_APPROVED' : 'BOOKING_REJECTED',
+        link: '/booking-status',
+      },
+    });
+
+    return NextResponse.json(updated);
+  } catch {
+    return NextResponse.json({ error: 'อัปเดตข้อมูลการจองไม่สำเร็จ' }, { status: 400 });
+  }
+}
+
+export async function DELETE(
+  _req: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await params;
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      return NextResponse.json({ error: 'กรุณาเข้าสู่ระบบ' }, { status: 401 });
+    }
+
+    const profile = await prisma.profile.findUnique({ where: { id: user.id } });
+    const booking = await prisma.booking.findUnique({ where: { id } });
+
+    if (!booking) {
+      return NextResponse.json({ error: 'ไม่พบรายการจอง' }, { status: 404 });
+    }
+
+    if (booking.userId !== user.id && profile?.role !== 'ADMIN') {
+      return NextResponse.json({ error: 'คุณไม่มีสิทธิ์ยกเลิกรายการจองนี้' }, { status: 403 });
+    }
+
+    await prisma.booking.delete({ where: { id } });
+    return NextResponse.json({ success: true });
+  } catch {
+    return NextResponse.json({ error: 'ยกเลิกการจองไม่สำเร็จ' }, { status: 500 });
+  }
+}
