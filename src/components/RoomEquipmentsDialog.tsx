@@ -39,7 +39,6 @@ export function RoomEquipmentsDialog({
   const [roomItems, setRoomItems] = useState<RoomEquipmentItem[]>([]);
   const [loading, setLoading] = useState(false);
 
-  // เลือกจากรายการที่มีในคลัง
   const [selectedEqId, setSelectedEqId] = useState('');
   const [selectedQty, setSelectedQty] = useState(1);
 
@@ -84,8 +83,8 @@ export function RoomEquipmentsDialog({
 
   const attachedIds = new Set(roomItems.map((i) => i.equipmentId));
   const availableMaster = masterList.filter((m) => !attachedIds.has(m.id));
+  const selectedMaster = availableMaster.find((m) => m.id === selectedEqId);
 
-  // เพิ่มเข้าห้องโดยดึง equipmentId จากคลัง
   const handleAddExisting = async () => {
     if (!selectedEqId) {
       toast.error('กรุณาเลือกอุปกรณ์จากรายการก่อน');
@@ -102,14 +101,15 @@ export function RoomEquipmentsDialog({
       return;
     }
 
-    toast.success(`เพิ่ม "${data.equipment.name}" (ID: #${data.equipmentId}) เข้าห้องแล้ว`);
+    toast.success(
+      `เพิ่ม "${data.equipment.name}" (${data.quantity} ${data.equipment.unit}) เข้าห้องนี้แล้ว`
+    );
     setSelectedEqId('');
     setSelectedQty(1);
     await fetchAll(room.id);
     onUpdated();
   };
 
-  // ปรับจำนวนอุปกรณ์ในห้อง
   const handleChangeQty = async (item: RoomEquipmentItem, nextQty: number) => {
     if (nextQty < 1) return;
     const res = await fetch(`/api/rooms/${room.id}/equipments`, {
@@ -118,14 +118,13 @@ export function RoomEquipmentsDialog({
       body: JSON.stringify({ equipmentId: item.equipmentId, quantity: nextQty }),
     });
     if (!res.ok) {
-      toast.error('ปรับจำนวนไม่สำเร็จ');
+      toast.error('ปรับจำนวนในห้องไม่สำเร็จ');
       return;
     }
     await fetchAll(room.id);
     onUpdated();
   };
 
-  // ถอดอุปกรณ์ออกจากห้อง (ไม่ลบออกจากตาราง Equipment)
   const handleRemoveFromRoom = async (item: RoomEquipmentItem) => {
     const res = await fetch(
       `/api/rooms/${room.id}/equipments?equipmentId=${item.equipmentId}`,
@@ -135,7 +134,9 @@ export function RoomEquipmentsDialog({
       toast.error('นำอุปกรณ์ออกจากห้องไม่สำเร็จ');
       return;
     }
-    toast.success(`นำ "${item.equipment.name}" ออกจากห้องแล้ว`);
+    toast.success(
+      `นำ "${item.equipment.name}" ออกจากห้องแล้ว (ยังเก็บชื่อไว้ในรายการอุปกรณ์กลาง)`
+    );
     await fetchAll(room.id);
     onUpdated();
   };
@@ -149,44 +150,56 @@ export function RoomEquipmentsDialog({
             จัดการอุปกรณ์ห้อง ({room.roomName})
           </DialogTitle>
           <DialogDescription className="text-xs text-[#8C7A6E]">
-            เพิ่มอุปกรณ์ชนิดใหม่ได้ที่ปุ่ม &quot;เพิ่มอุปกรณ์ใหม่&quot; ด้านนอก
+            เพิ่มชนิดอุปกรณ์ใหม่ได้ที่ปุ่ม &quot;เพิ่มอุปกรณ์ใหม่&quot; ด้านนอก
+            — ช่องจำนวนด้านล่างระบุตามที่มีจริงในห้องนี้ (ไม่ได้หักสต็อกกลาง)
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-1">
-          {/* ดึงจากรายการที่มีในคลัง */}
-          <div className="p-3.5 rounded-2xl bg-white border border-[#F0E2D3] space-y-2">
+          {/* เลือกจากรายการอุปกรณ์กลาง */}
+          <div className="p-3.5 rounded-2xl bg-white border border-[#F0E2D3] space-y-2.5">
             <Label className="text-xs font-semibold text-[#5C4E45]">
-              ดึงจากรายการที่มีในคลัง
+              เลือกจากรายการอุปกรณ์กลาง
             </Label>
             {availableMaster.length === 0 ? (
               <p className="text-xs text-[#9E8E82]">
                 {masterList.length === 0
-                  ? 'ยังไม่มีอุปกรณ์ในคลัง — กดปุ่ม "เพิ่มอุปกรณ์ใหม่" ข้างปุ่มเพิ่มห้องประชุมใหม่'
-                  : 'อุปกรณ์ทั้งหมดในระบบถูกเพิ่มเข้าห้องนี้แล้ว'}
+                  ? 'ยังไม่มีรายการอุปกรณ์กลาง — กดปุ่ม "เพิ่มอุปกรณ์ใหม่" ข้างปุ่มเพิ่มห้องประชุมใหม่'
+                  : 'อุปกรณ์ทั้งหมดในรายการกลางถูกเพิ่มเข้าห้องนี้แล้ว'}
               </p>
             ) : (
-              <div className="flex flex-wrap gap-2">
-                <select
-                  value={selectedEqId}
-                  onChange={(e) => setSelectedEqId(e.target.value)}
-                  className="flex-1 min-w-[180px] h-9 px-3 rounded-xl border border-[#EBDCCB] bg-[#FFFDF9] text-xs text-[#4A403A]"
-                >
-                  <option value="">-- เลือกอุปกรณ์ --</option>
-                  {availableMaster.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      #{m.id} {m.name} ({m.unit})
-                    </option>
-                  ))}
-                </select>
-                <Input
-                  type="number"
-                  min={1}
-                  value={selectedQty}
-                  onChange={(e) => setSelectedQty(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-20 h-9 rounded-xl bg-[#FFFDF9] text-xs text-center"
-                  title="จำนวน"
-                />
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="flex-1 min-w-[180px] space-y-1">
+                  <Label className="text-[11px] text-[#8C7A6E]">ชื่ออุปกรณ์</Label>
+                  <select
+                    value={selectedEqId}
+                    onChange={(e) => setSelectedEqId(e.target.value)}
+                    className="w-full h-9 px-3 rounded-xl border border-[#EBDCCB] bg-[#FFFDF9] text-xs text-[#4A403A]"
+                  >
+                    <option value="">-- เลือกอุปกรณ์ --</option>
+                    {availableMaster.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        #{m.id} {m.name} ({m.unit})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="w-28 space-y-1">
+                  <Label className="text-[11px] text-[#8C7A6E]">
+                    จำนวนในห้องนี้{selectedMaster ? ` (${selectedMaster.unit})` : ''}
+                  </Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    value={selectedQty}
+                    onChange={(e) =>
+                      setSelectedQty(Math.max(1, Number(e.target.value) || 1))
+                    }
+                    className="w-full h-9 rounded-xl bg-[#FFFDF9] text-xs text-center"
+                  />
+                </div>
+
                 <Button
                   type="button"
                   size="sm"
@@ -202,7 +215,7 @@ export function RoomEquipmentsDialog({
           {/* รายการอุปกรณ์ปัจจุบันในห้องนี้ */}
           <div className="space-y-2">
             <Label className="text-xs font-semibold text-[#5C4E45]">
-              อุปกรณ์ภายในห้องนี้ ({roomItems.length} รายการ)
+              อุปกรณ์ที่มีในห้องนี้ ({roomItems.length} รายการ)
             </Label>
             {loading ? (
               <p className="text-xs text-[#9E8E82] py-4 text-center">กำลังโหลด...</p>

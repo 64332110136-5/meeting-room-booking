@@ -300,6 +300,12 @@ export default function HomePage() {
       return;
     }
 
+    const cleanedTel = tel.replace(/\D/g, '');
+    if (!/^\d{10}$/.test(cleanedTel)) {
+      toast.error('กรุณากรอกเบอร์โทรศัพท์ติดต่อให้เป็นตัวเลขครบ 10 หลัก');
+      return;
+    }
+
     if (hasDamagedItems && !ackDamaged) {
       toast.error('กรุณากดรับทราบรายการอุปกรณ์ชำรุดก่อนส่งคำขอจอง');
       return;
@@ -591,12 +597,27 @@ export default function HomePage() {
                 <div>
                   <Label className="text-xs text-[#6D5D53]">เบอร์โทรศัพท์ติดต่อ *</Label>
                   <Input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
                     required
                     value={tel}
-                    onChange={(e) => setTel(e.target.value)}
-                    placeholder="08x-xxx-xxxx"
-                    className="rounded-xl mt-1"
+                    onChange={(e) => {
+                      const onlyDigits = e.target.value.replace(/\D/g, '').slice(0, 10);
+                      setTel(onlyDigits);
+                    }}
+                    placeholder="เช่น 0812345678"
+                    className={`rounded-xl mt-1 bg-white ${
+                      tel.length > 0 && tel.length !== 10
+                        ? 'border-red-400 focus-visible:ring-red-400'
+                        : ''
+                    }`}
                   />
+                  {tel.length > 0 && tel.length !== 10 && (
+                    <p className="text-[11px] text-red-500 mt-1">
+                      กรุณากรอกเบอร์โทรศัพท์ให้ครบ 10 หลัก (กรอกแล้ว {tel.length}/10 หลัก)
+                    </p>
+                  )}
                 </div>
 
                 <Button

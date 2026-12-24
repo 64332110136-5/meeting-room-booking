@@ -9,18 +9,26 @@ export async function PATCH(
 ) {
   try {
     const { id } = await params;
+
+    if (!/^\d+$/.test(id)) {
+      return NextResponse.json({ error: 'รหัสรายการจองไม่ถูกต้อง' }, { status: 400 });
+    }
+    const bookingId = BigInt(id);
+
     const supabase = await createClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
 
-    if (!user) {
+    if (!user?.email) {
       return NextResponse.json({ error: 'กรุณาเข้าสู่ระบบ' }, { status: 401 });
     }
 
     const [profile, existingBooking] = await Promise.all([
-      prisma.profile.findUnique({ where: { id: user.id } }),
-      prisma.booking.findUnique({ where: { id } }),
+      prisma.profile.findUnique({
+        where: { email: user.email.trim().toLowerCase() },
+      }),
+      prisma.booking.findUnique({ where: { id: bookingId } }),
     ]);
 
     if (!existingBooking) {
@@ -33,7 +41,7 @@ export async function PATCH(
     // กรณีที่ 1: ผู้ใช้งานทั่วไป (USER) แก้ไขคำขอจองของตนเอง
     // =========================================================================
     if (profile?.role !== 'ADMIN') {
-      if (existingBooking.userId !== user.id) {
+      if (existingBooking.userId !== profile?.id) {
         return NextResponse.json({ error: 'คุณไม่มีสิทธิ์แก้ไขรายการจองนี้' }, { status: 403 });
       }
 
@@ -77,7 +85,8 @@ export async function PATCH(
       }
 
       // ตรวจสอบสถานะห้องประชุม
-      const room = await prisma.meetingRoom.findUnique({ where: { id: body.roomId } });
+      const roomIdBigInt = BigInt(body.roomId);
+      const room = await prisma.meetingRoom.findUnique({ where: { id: roomIdBigInt } });
       if (!room || room.deletedAt) {
         return NextResponse.json({ error: 'ไม่พบข้อมูลห้องประชุม' }, { status: 404 });
       }
@@ -91,8 +100,8 @@ export async function PATCH(
       // ตรวจสอบเวลาจองซ้ำซ้อน (ยกเว้นรายการตัวเอง)
       const overlapping = await prisma.booking.findFirst({
         where: {
-          id: { not: id },
-          roomId: body.roomId,
+          id: { not: bookingId },
+          roomId: roomIdBigInt,
           status: { in: ['PENDING', 'APPROVED'] },
           AND: [{ startTime: { lt: endTime } }, { endTime: { gt: startTime } }],
         },
@@ -106,9 +115,9 @@ export async function PATCH(
       }
 
       const userUpdated = await prisma.booking.update({
-        where: { id },
+        where: { id: bookingId },
         data: {
-          roomId: body.roomId,
+          roomId: roomIdBigInt,
           startTime,
           endTime,
           subject: body.subject,
@@ -126,7 +135,8 @@ export async function PATCH(
     // =========================================================================
     // กรณีที่ 2: ผู้ดูแลระบบ (ADMIN) แก้ไขรายละเอียด หรือกดอนุมัติ / ไม่อนุมัติ
     // =========================================================================
-    if (body.isEdit) {
+    if (body.isEdit || (body.startTime && body.endTime)) {
+      const roomIdBigInt = BigInt(body.roomId);
       const startTime = new Date(body.startTime);
       const endTime = new Date(body.endTime);
 
@@ -136,8 +146,8 @@ export async function PATCH(
 
       const overlapping = await prisma.booking.findFirst({
         where: {
-          id: { not: id },
-          roomId: body.roomId,
+          id: { not: bookingId },
+          roomId: roomIdBigInt,
           status: { in: ['PENDING', 'APPROVED'] },
           AND: [{ startTime: { lt: endTime } }, { endTime: { gt: startTime } }],
         },
@@ -151,9 +161,9 @@ export async function PATCH(
       }
 
       const edited = await prisma.booking.update({
-        where: { id },
+        where: { id: bookingId },
         data: {
-          roomId: body.roomId,
+          roomId: roomIdBigInt,
           startTime,
           endTime,
           subject: body.subject,
@@ -184,7 +194,7 @@ export async function PATCH(
     // กรณี Admin กดอนุมัติ / ไม่อนุมัติตามปกติ
     const rejectText = body.rejectReason || 'ไม่ผ่านการอนุมัติ';
     const updated = await prisma.booking.update({
-      where: { id },
+      where: { id: bookingId },
       data: {
         status: body.status,
         rejectReason: body.status === 'REJECTED' ? rejectText : null,
@@ -208,8 +218,15 @@ export async function PATCH(
     });
 
     return NextResponse.json(updated);
-  } catch {
-    return NextResponse.json({ error: 'อัปเดตข้อมูลการจองไม่สำเร็จ' }, { status: 400 });
+  } catch (error) {
+    console.error('PATCH /api/bookings/[id] ERROR:', error);
+    return NextResponse.json(
+      {
+        error: 'อัปเดตข้อมูลการจองไม่สำเร็จ',
+        detail: error instanceof Error ? error.message : String(error),
+      },
+      { status: 400 }
+    );
   }
 }
 
@@ -219,27 +236,35 @@ export async function DELETE(
 ) {
   try {
     const { id } = await params;
+
+    if (!/^\d+$/.test(id)) {
+      return NextResponse.json({ error: 'รหัสรายการจองไม่ถูกต้อง' }, { status: 400 });
+    }
+    const bookingId = BigInt(id);
+
     const supabase = await createClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
 
-    if (!user) {
+    if (!user?.email) {
       return NextResponse.json({ error: 'กรุณาเข้าสู่ระบบ' }, { status: 401 });
     }
 
-    const profile = await prisma.profile.findUnique({ where: { id: user.id } });
-    const booking = await prisma.booking.findUnique({ where: { id } });
+    const profile = await prisma.profile.findUnique({
+      where: { email: user.email.trim().toLowerCase() },
+    });
+    const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
 
     if (!booking) {
       return NextResponse.json({ error: 'ไม่พบรายการจอง' }, { status: 404 });
     }
 
-    if (booking.userId !== user.id && profile?.role !== 'ADMIN') {
+    if (booking.userId !== profile?.id && profile?.role !== 'ADMIN') {
       return NextResponse.json({ error: 'คุณไม่มีสิทธิ์ยกเลิกรายการจองนี้' }, { status: 403 });
     }
 
-    await prisma.booking.delete({ where: { id } });
+    await prisma.booking.delete({ where: { id: bookingId } });
     return NextResponse.json({ success: true });
   } catch {
     return NextResponse.json({ error: 'ยกเลิกการจองไม่สำเร็จ' }, { status: 500 });

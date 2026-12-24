@@ -2,44 +2,61 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { createClient } from '@/lib/supabase/server';
 
-const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
+async function withDbRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+  try {
+    return await fn();
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code;
+    if (retries > 0 && (code === 'P1017' || code === 'P1001')) {
+      await new Promise((r) => setTimeout(r, 300));
+      return withDbRetry(fn, retries - 1);
+    }
+    throw err;
+  }
+}
 
 // ดึงรายการแจ้งเตือนของผู้ใช้งานปัจจุบัน
 export async function GET() {
   try {
     const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
 
-    if (!user) {
+    if (!user?.email) {
       return NextResponse.json({ notifications: [], unreadCount: 0 }, { status: 401 });
     }
 
-    const cutoffDate = new Date(Date.now() - THREE_DAYS_MS);
+    const email = user.email.trim().toLowerCase();
 
-    await prisma.notification.deleteMany({
-      where: {
-        isRead: true,
-        readAt: { not: null, lte: cutoffDate },
-      },
-    });
+    const profile = await withDbRetry(() =>
+      prisma.profile.findUnique({
+        where: { email },
+        select: { id: true },
+      })
+    );
 
-    const [notifications, unreadCount] = await Promise.all([
-      prisma.notification.findMany({
-        where: {
-          userId: user.id,
-          OR: [{ isRead: false }, { readAt: null }, { readAt: { gt: cutoffDate } }],
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 25,
-      }),
-      prisma.notification.count({
-        where: { userId: user.id, isRead: false },
-      }),
-    ]);
+    if (!profile) {
+      return NextResponse.json({ notifications: [], unreadCount: 0 });
+    }
+
+    const [notifications, unreadCount] = await withDbRetry(() =>
+      Promise.all([
+        prisma.notification.findMany({
+          where: { userId: profile.id },
+          orderBy: { createdAt: 'desc' },
+          take: 30,
+        }),
+        prisma.notification.count({
+          where: { userId: profile.id, isRead: false },
+        }),
+      ])
+    );
 
     return NextResponse.json({ notifications, unreadCount });
-  } catch {
-    return NextResponse.json({ error: 'ไม่สามารถดึงข้อมูลแจ้งเตือนได้' }, { status: 500 });
+  } catch (error) {
+    console.error('GET /api/notifications error:', error);
+    return NextResponse.json({ error: 'โหลดการแจ้งเตือนไม่สำเร็จ' }, { status: 500 });
   }
 }
 
@@ -47,43 +64,53 @@ export async function GET() {
 export async function PATCH(req: Request) {
   try {
     const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
 
-    if (!user) {
+    if (!user?.email) {
       return NextResponse.json({ error: 'กรุณาเข้าสู่ระบบ' }, { status: 401 });
     }
 
-    const body = await req.json();
-    const now = new Date();
-    const profile = await prisma.profile.findUnique({
-      where: { authId: user.id },
-      select: { id: true },
-    });
+    const email = user.email.trim().toLowerCase();
+    const profile = await withDbRetry(() =>
+      prisma.profile.findUnique({
+        where: { email },
+        select: { id: true },
+      })
+    );
 
     if (!profile) {
-      return NextResponse.json({ error: 'ไม่พบโปรไฟล์ผู้ใช้งาน' }, { status: 404 });
+      return NextResponse.json({ error: 'ไม่พบข้อมูลผู้ใช้งาน' }, { status: 404 });
     }
 
-    const targetUserId = profile.id;
-    if (body.markAll) {
-      await prisma.notification.updateMany({
-        where: { userId: targetUserId, isRead: false },
-        data: { isRead: true, readAt: now },
-      });
-    } else if (body.id !== undefined && body.id !== null) {
-      const rawId = String(body.id).trim();
-      if (!/^\d+$/.test(rawId)) {
-        return NextResponse.json({ error: 'รหัสแจ้งเตือนไม่ถูกต้อง' }, { status: 400 });
-      }
+    const body = await req.json();
 
-      await prisma.notification.updateMany({
-        where: { id: BigInt(rawId), userId: targetUserId, isRead: false },
-        data: { isRead: true, readAt: now },
-      });
+    if (body.markAll) {
+      await withDbRetry(() =>
+        prisma.notification.updateMany({
+          where: { userId: profile.id, isRead: false },
+          data: { isRead: true },
+        })
+      );
+    } else if (body.id && /^\d+$/.test(String(body.id))) {
+      await withDbRetry(() =>
+        prisma.notification.updateMany({
+          where: { id: BigInt(body.id), userId: profile.id },
+          data: { isRead: true },
+        })
+      );
     }
 
     return NextResponse.json({ success: true });
-  } catch {
-    return NextResponse.json({ error: 'อัปเดตสถานะแจ้งเตือนไม่สำเร็จ' }, { status: 500 });
+  } catch (err) {
+    console.error('PATCH /api/notifications error:', err);
+    return NextResponse.json(
+      {
+        error: 'อัปเดตสถานะแจ้งเตือนไม่สำเร็จ',
+        detail: err instanceof Error ? err.message : String(err),
+      },
+      { status: 500 }
+    );
   }
 }

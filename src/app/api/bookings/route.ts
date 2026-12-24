@@ -16,10 +16,22 @@ export async function GET(req: Request) {
       data: { user },
     } = await supabase.auth.getUser();
 
+    let mineUserId: bigint | undefined;
+    if (onlyMine && user?.email) {
+      const mineProfile = await prisma.profile.findUnique({
+        where: { email: user.email },
+        select: { id: true },
+      });
+      if (!mineProfile) {
+        return NextResponse.json([]);
+      }
+      mineUserId = mineProfile.id;
+    }
+
     const bookings = await prisma.booking.findMany({
       where: {
         ...(roomId && roomId !== 'ALL' ? { roomId } : {}),
-        ...(onlyMine && user ? { userId: user.id } : {}),
+        ...(mineUserId ? { userId: mineUserId } : {}),
       },
       include: {
         room: true,
@@ -155,17 +167,37 @@ export async function POST(req: Request) {
       );
     }
 
+    // ค้นหา Profile จากอีเมลของ Supabase Auth เพื่อเอา profile.id (BigInt)
+    const profile = await prisma.profile.findUnique({
+      where: { email: user.email! },
+    });
+
+    if (!profile) {
+      return NextResponse.json(
+        { error: 'ไม่พบข้อมูลโปรไฟล์ผู้ใช้งานในระบบ' },
+        { status: 404 }
+      );
+    }
+
+    const cleanedTel = String(body.tel ?? '').replace(/\D/g, '');
+    if (!/^\d{10}$/.test(cleanedTel)) {
+      return NextResponse.json(
+        { error: 'กรุณากรอกเบอร์โทรศัพท์ติดต่อให้เป็นตัวเลขครบ 10 หลัก' },
+        { status: 400 }
+      );
+    }
+
     const newBooking = await prisma.booking.create({
       data: {
         roomId: body.roomId,
-        userId: user.id,
+        userId: profile.id,
         startTime,
         endTime,
         subject: body.subject,
         projectManager: body.projectManager,
         tools: body.tools || '',
         otherDetails: body.otherDetails || '',
-        tel: body.tel,
+        tel: cleanedTel,
         status: 'PENDING',
       },
       include: {
@@ -204,7 +236,14 @@ export async function POST(req: Request) {
     }
 
     return NextResponse.json(newBooking, { status: 201 });
-  } catch {
-    return NextResponse.json({ error: 'เกิดข้อผิดพลาดในการบันทึกการจอง' }, { status: 500 });
+  } catch (error) {
+    console.error('POST /api/bookings ERROR:', error);
+    return NextResponse.json(
+      {
+        error: 'เกิดข้อผิดพลาดในการบันทึกการจอง',
+        detail: error instanceof Error ? error.message : String(error),
+      },
+      { status: 500 }
+    );
   }
 }

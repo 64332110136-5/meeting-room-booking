@@ -6,7 +6,6 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -28,14 +27,14 @@ export function AddEquipmentDialog({
   onCreated: () => void;
 }) {
   const [name, setName] = useState('');
-  const [unit, setUnit] = useState('ชิ้น');
+  const [unit, setUnit] = useState('');
   const [targetRoomId, setTargetRoomId] = useState('');
   const [quantity, setQuantity] = useState(1);
   const [saving, setSaving] = useState(false);
 
   const resetForm = () => {
     setName('');
-    setUnit('ชิ้น');
+    setUnit('');
     setTargetRoomId('');
     setQuantity(1);
   };
@@ -58,6 +57,7 @@ export function AddEquipmentDialog({
 
     setSaving(true);
     try {
+      // 1. บันทึกอุปกรณ์ใหม่ลงตารางกลาง Equipment เพื่อสร้าง ID
       const eqRes = await fetch('/api/equipments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -66,10 +66,11 @@ export function AddEquipmentDialog({
       const eqData = await eqRes.json();
 
       if (!eqRes.ok) {
-        toast.error(eqData.error || 'เพิ่มอุปกรณ์ลงตาราง Equipment ไม่สำเร็จ');
+        toast.error(eqData.error || 'เพิ่มอุปกรณ์ลงรายการอุปกรณ์กลางไม่สำเร็จ');
         return;
       }
 
+      // 2. หากเลือกห้องประชุมไว้ ให้ดึง equipmentId ที่เพิ่งสร้างไปผูกกับห้องนั้นทันที
       if (targetRoomId) {
         const assignRes = await fetch(`/api/rooms/${targetRoomId}/equipments`, {
           method: 'POST',
@@ -83,7 +84,7 @@ export function AddEquipmentDialog({
 
         if (!assignRes.ok) {
           toast.warning(
-            `บันทึก "${eqData.name}" (#${eqData.id}) ลงตาราง Equipment แล้ว แต่ดึงเข้าห้องไม่สำเร็จ: ${assignData.error || ''}`
+            `บันทึก "${eqData.name}" (#${eqData.id}) ลงรายการอุปกรณ์กลางแล้ว แต่ดึงเข้าห้องไม่สำเร็จ: ${assignData.error || ''}`
           );
           onCreated();
           resetForm();
@@ -91,13 +92,13 @@ export function AddEquipmentDialog({
           return;
         }
 
-        const roomName = rooms.find((room) => room.id === targetRoomId)?.roomName || '';
+        const roomName = rooms.find((r) => r.id === targetRoomId)?.roomName || '';
         toast.success(
           `เพิ่ม "${eqData.name}" (#${eqData.id}) และดึงเข้า ${roomName} (${Math.max(1, quantity)} ${eqData.unit}) เรียบร้อยแล้ว`
         );
       } else {
         toast.success(
-          `เพิ่ม "${eqData.name}" (#${eqData.id}) ลงตาราง Equipment เรียบร้อยแล้ว`
+          `เพิ่ม "${eqData.name}" (#${eqData.id}) ลงรายการอุปกรณ์กลางเรียบร้อยแล้ว`
         );
       }
 
@@ -113,31 +114,51 @@ export function AddEquipmentDialog({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && handleClose()}>
-      <DialogContent className="rounded-3xl bg-[#FFFDF9] border-[#F0E2D3] max-w-md">
+      <DialogContent
+        aria-describedby={undefined}
+        className="rounded-3xl bg-[#FFFDF9] border-[#F0E2D3] max-w-md"
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-[#4A403A]">
             <PackagePlus className="w-5 h-5 text-[#F08A5D]" />
-            เพิ่มอุปกรณ์ชนิดใหม่เข้าตาราง Equipment
+            เพิ่มอุปกรณ์ใหม่เข้ารายการอุปกรณ์กลาง
           </DialogTitle>
-          <DialogDescription className="text-xs text-[#8C7A6E]">
-            อุปกรณ์จะถูกบันทึกเพื่อสร้างรหัส ID และสามารถเลือกดึงเข้าห้องประชุมได้ทันทีหรือเพิ่มภายหลังก็ได้
-          </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 py-2">
           <div>
             <Label className="text-xs text-[#6D5D53]">ชื่ออุปกรณ์ *</Label>
-            <Input required value={name} onChange={(e) => setName(e.target.value)} placeholder="เช่น Smart TV 75 นิ้ว" className="rounded-xl mt-1 bg-white" />
+            <Input
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="เช่น Smart TV 75 นิ้ว"
+              className="rounded-xl mt-1 bg-white"
+            />
           </div>
+
           <div>
             <Label className="text-xs text-[#6D5D53]">หน่วยนับ *</Label>
-            <Input required value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="เช่น ชิ้น, เครื่อง, ตัว, ชุด" className="rounded-xl mt-1 bg-white" />
+            <Input
+              required
+              value={unit}
+              onChange={(e) => setUnit(e.target.value)}
+              placeholder="เช่น ชิ้น, เครื่อง, ตัว, ชุด"
+              className="rounded-xl mt-1 bg-white"
+            />
           </div>
+
           <div className="p-3 rounded-2xl bg-[#FDF8F3] border border-[#F0E2D3] space-y-2.5">
             <div>
-              <Label className="text-xs text-[#6D5D53]">ดึงเข้าห้องประชุมทันที (ไม่บังคับ)</Label>
-              <select value={targetRoomId} onChange={(e) => setTargetRoomId(e.target.value)} className="w-full h-9 px-3 mt-1 rounded-xl border border-[#EBDCCB] bg-white text-xs text-[#4A403A]">
-                <option value="">-- ยังไม่ผูกห้อง (เก็บไว้ในตาราง Equipment ก่อน) --</option>
+              <Label className="text-xs text-[#6D5D53]">
+                ดึงเข้าห้องประชุมทันที (ไม่บังคับ)
+              </Label>
+              <select
+                value={targetRoomId}
+                onChange={(e) => setTargetRoomId(e.target.value)}
+                className="w-full h-9 px-3 mt-1 rounded-xl border border-[#EBDCCB] bg-white text-xs text-[#4A403A]"
+              >
+                <option value="">เก็บไว้ในรายการอุปกรณ์กลางก่อน</option>
                 {rooms.map((room) => (
                   <option key={room.id} value={room.id}>
                     {room.roomName} ({room.roomNumber})
@@ -145,17 +166,44 @@ export function AddEquipmentDialog({
                 ))}
               </select>
             </div>
+
             {targetRoomId && (
               <div>
-                <Label className="text-xs text-[#6D5D53]">จำนวนที่ใส่ในห้องนี้ *</Label>
-                <Input type="number" min={1} required value={quantity} onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))} className="rounded-xl mt-1 bg-white w-28 text-center" />
+                <Label className="text-xs text-[#6D5D53]">
+                  จำนวนในห้องนี้{unit.trim() ? ` (${unit.trim()})` : ''} *
+                </Label>
+                <Input
+                  type="number"
+                  min={1}
+                  required
+                  value={quantity}
+                  onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
+                  className="rounded-xl mt-1 bg-white w-28 text-center"
+                />
               </div>
             )}
           </div>
+
           <DialogFooter className="gap-2 pt-2">
-            <Button type="button" variant="ghost" onClick={handleClose} disabled={saving} className="rounded-full">ยกเลิก</Button>
-            <Button type="submit" disabled={saving} className="rounded-full bg-[#F08A5D] hover:bg-[#E07648] text-white">
-              {saving ? 'กำลังบันทึก...' : targetRoomId ? 'บันทึกและเพิ่มเข้าห้อง' : 'บันทึกอุปกรณ์ใหม่'}
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={handleClose}
+              disabled={saving}
+              className="rounded-full"
+            >
+              ยกเลิก
+            </Button>
+            <Button
+              type="submit"
+              disabled={saving}
+              className="rounded-full bg-[#F08A5D] hover:bg-[#E07648] text-white"
+            >
+              {saving
+                ? 'กำลังบันทึก...'
+                : targetRoomId
+                ? 'บันทึกและเพิ่มเข้าห้อง'
+                : 'บันทึกอุปกรณ์ใหม่'}
             </Button>
           </DialogFooter>
         </form>

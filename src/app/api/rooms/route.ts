@@ -1,71 +1,49 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { parseEquipmentItems } from '@/lib/roomEquipmentItems';
 
-const flattenRoom = <
-  T extends {
-    id: bigint;
-    roomEquipments: Array<{
-      id: bigint;
-      roomId: bigint;
-      equipmentId: bigint;
-      quantity: number;
-      status: 'AVAILABLE' | 'DAMAGED' | 'MAINTENANCE';
-      note: string | null;
-      equipment: { id: bigint; name: string; unit: string };
-    }>;
-  }
->(
-  room: T
+type EqInfo = { id: bigint; name: string; unit: string };
+
+const formatRoom = (
+  room: { id: bigint; equipments: string[]; damagedList: string[]; roomEquipment: { items: unknown } | null; [key: string]: unknown },
+  eqMap: Map<string, EqInfo>
 ) => {
-  const roomEquipments = room.roomEquipments.map((re) => ({
-    id: re.id.toString(),
-    roomId: re.roomId.toString(),
-    equipmentId: re.equipmentId.toString(),
-    quantity: re.quantity,
-    status: re.status,
-    note: re.note,
-    equipment: {
-      id: re.equipment.id.toString(),
-      name: re.equipment.name,
-      unit: re.equipment.unit,
-    },
-  }));
-
-  return {
-    ...room,
-    id: room.id.toString(),
-    roomEquipments,
-    // คงฟิลด์ equipments (string[]) ส่งกลับเพื่อให้ RoomStatusPopup และหน้าจองห้องใช้งานได้ต่อทันที
-    equipments: roomEquipments.map((re) =>
-      re.quantity > 1
-        ? `${re.equipment.name} (${re.quantity} ${re.equipment.unit})`
-        : re.equipment.name
-    ),
-  };
+  const rawItems = parseEquipmentItems(room.roomEquipment?.items);
+  const roomEquipments = rawItems.map((item) => {
+    const eq = eqMap.get(item.name);
+    const eqIdStr = eq ? eq.id.toString() : item.name;
+    const unit = eq ? eq.unit : 'ชุด';
+    return { id: `${room.id.toString()}-${eqIdStr}`, roomId: room.id.toString(), equipmentId: eqIdStr, quantity: item.quantity, status: item.status, note: item.note, equipment: { id: eqIdStr, name: item.name, unit } };
+  });
+  const mappedEquipments = roomEquipments.map((re) => re.quantity > 1 ? `${re.equipment.name} (${re.quantity} ${re.equipment.unit})` : re.equipment.name);
+  const mappedDamaged = roomEquipments.filter((re) => re.status !== 'AVAILABLE').map((re) => {
+    const label = re.status === 'MAINTENANCE' ? 'อยู่ระหว่างซ่อม' : 'ชำรุด';
+    const qty = re.quantity > 1 ? ` (${re.quantity} ${re.equipment.unit})` : '';
+    return re.note ? `${re.equipment.name}${qty} - ${label}: ${re.note}` : `${re.equipment.name}${qty} (${label})`;
+  });
+  const { roomEquipment: _omit, ...rest } = room;
+  return { ...rest, id: room.id.toString(), roomEquipments, equipments: mappedEquipments.length > 0 ? mappedEquipments : room.equipments, damagedList: mappedDamaged.length > 0 ? mappedDamaged : room.damagedList };
 };
 
 export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const includeDeleted = searchParams.get('includeDeleted') === 'true';
-
     const cutoffDate = new Date();
     cutoffDate.setMonth(cutoffDate.getMonth() - 3);
-
     const rooms = await prisma.meetingRoom.findMany({
-      where: includeDeleted
-        ? { OR: [{ deletedAt: null }, { deletedAt: { gt: cutoffDate } }] }
-        : { deletedAt: null },
-      include: {
-        roomEquipments: {
-          include: { equipment: true },
-          orderBy: { equipmentId: 'asc' },
-        },
-      },
+      where: includeDeleted ? { OR: [{ deletedAt: null }, { deletedAt: { gt: cutoffDate } }] } : { deletedAt: null },
+      include: { roomEquipment: true },
       orderBy: { roomNumber: 'asc' },
     });
-
-    return NextResponse.json(rooms.map(flattenRoom));
+    const nameSet = new Set<string>();
+    for (const room of rooms) for (const item of parseEquipmentItems(room.roomEquipment?.items)) nameSet.add(item.name);
+    const eqMap = new Map<string, EqInfo>();
+    if (nameSet.size > 0) {
+      const eqRows = await prisma.equipment.findMany({ where: { name: { in: Array.from(nameSet) } }, select: { id: true, name: true, unit: true } });
+      for (const eq of eqRows) eqMap.set(eq.name, eq);
+    }
+    return NextResponse.json(rooms.map((r) => formatRoom(r, eqMap)));
   } catch (err) {
     console.error('GET /api/rooms error:', err);
     return NextResponse.json({ error: 'ไม่สามารถดึงข้อมูลห้องประชุมได้' }, { status: 500 });
@@ -75,28 +53,10 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-
-    // รองรับส่ง equipmentIds[] เพื่อดึง id จากตาราง Equipment มาผูกทันทีตอนสร้างห้อง (ถ้ามี)
-    const equipmentIds: bigint[] = Array.isArray(body.equipmentIds)
-      ? Array.from(
-          new Set(
-            body.equipmentIds
-              .map((raw: unknown) => {
-                try {
-                  return BigInt(String(raw));
-                } catch {
-                  return null;
-                }
-              })
-              .filter((v: bigint | null): v is bigint => v !== null && v > BigInt(0))
-          )
-        )
-      : [];
-
     const room = await prisma.meetingRoom.create({
       data: {
-        roomNumber: body.roomNumber,
-        roomName: body.roomName,
+        roomNumber: String(body.roomNumber).trim(),
+        roomName: String(body.roomName).trim(),
         roomDetail: body.roomDetail || body.roomName,
         imageUrl: body.imageUrl || null,
         buildingName: body.buildingName || 'อาคารเวชวิชาคาร',
@@ -104,33 +64,13 @@ export async function POST(req: Request) {
         capacity: Number(body.capacity),
         isAvailable: body.isAvailable ?? true,
         unavailableMsg: body.unavailableMsg || null,
-        damagedEquipments: body.damagedEquipments || null,
+        equipments: Array.isArray(body.equipments) ? body.equipments : [],
         damagedList: Array.isArray(body.damagedList) ? body.damagedList : [],
-        roomEquipments:
-          equipmentIds.length > 0
-            ? {
-                create: equipmentIds.map((equipmentId) => ({
-                  equipmentId,
-                  quantity: 1,
-                  status: 'AVAILABLE',
-                })),
-              }
-            : undefined,
-      },
-      include: {
-        roomEquipments: {
-          include: { equipment: true },
-          orderBy: { equipmentId: 'asc' },
-        },
       },
     });
-
-    return NextResponse.json(flattenRoom(room), { status: 201 });
+    return NextResponse.json({ ...room, id: room.id.toString(), roomEquipments: [] }, { status: 201 });
   } catch (err) {
     console.error('POST /api/rooms error:', err);
-    return NextResponse.json(
-      { error: 'เพิ่มห้องประชุมไม่สำเร็จ (เลขห้องอาจซ้ำกับห้องอื่น)' },
-      { status: 400 }
-    );
+    return NextResponse.json({ error: 'เพิ่มห้องประชุมไม่สำเร็จ (เลขห้องอาจซ้ำ)' }, { status: 400 });
   }
 }

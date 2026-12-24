@@ -67,12 +67,24 @@ export default function ReportsPage() {
   const [allBookings, setAllBookings] = useState<ReportBooking[]>([]);
   const [holidays, setHolidays] = useState<HolidayItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [currentYear, setCurrentYear] = useState<number | null>(null);
 
   // ตัวกรองรายงาน
   const [selectedRoom, setSelectedRoom] = useState('ALL');
   const [filterDate, setFilterDate] = useState('');
   const [filterMonth, setFilterMonth] = useState('ALL');
   const [filterYear, setFilterYear] = useState('ALL');
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      setCurrentYear(new Date().getFullYear());
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // ตั้งค่าวันที่ปัจจุบันและโหลดข้อมูลรายงานเมื่อเปิดหน้าเว็บ
   useEffect(() => {
@@ -296,6 +308,15 @@ export default function ReportsPage() {
     }
   };
 
+  const bookingYears = allBookings
+    .map((b) => new Date(b.startTime).getFullYear())
+    .filter((y) => !Number.isNaN(y));
+
+  const baseYears = currentYear !== null ? [currentYear, currentYear + 1] : [];
+  const availableYears = Array.from(new Set([...bookingYears, ...baseYears])).sort(
+    (a, b) => a - b
+  );
+
   return (
     <AuthGuard requireAdmin>
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
@@ -413,8 +434,11 @@ export default function ReportsPage() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ALL">ทุกปี (All)</SelectItem>
-                    <SelectItem value="2026">2026 (2569)</SelectItem>
-                    <SelectItem value="2027">2027 (2570)</SelectItem>
+                    {availableYears.map((year) => (
+                      <SelectItem key={year} value={String(year)}>
+                        {year} ({year + 543})
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>

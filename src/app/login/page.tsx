@@ -18,8 +18,19 @@ export default function LoginPage() {
   const [department, setDepartment] = useState('');
   const [tel, setTel] = useState('');
   const [loading, setLoading] = useState(false);
+  const [registerEditable, setRegisterEditable] = useState(false);
   const router = useRouter();
   const supabase = createClient();
+
+  const handleToggleMode = () => {
+    setIsRegister((prev) => !prev);
+    setEmail('');
+    setPassword('');
+    setFullName('');
+    setDepartment('');
+    setTel('');
+    setRegisterEditable(false);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,6 +38,19 @@ export default function LoginPage() {
 
     try {
       if (isRegister) {
+        const cleanTel = tel.replace(/\D/g, '');
+        if (!/^\d{10}$/.test(cleanTel)) {
+          toast.error('กรุณากรอกเบอร์โทรศัพท์เป็นตัวเลข 10 หลักเท่านั้น');
+          setLoading(false);
+          return;
+        }
+
+        if (!email.trim() || !password) {
+          toast.error('กรุณากรอกอีเมลและรหัสผ่านให้ครบถ้วน');
+          setLoading(false);
+          return;
+        }
+
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password,
@@ -48,7 +72,7 @@ export default function LoginPage() {
               fullName: fullName.trim(),
               department: department.trim(),
               faculty: 'คณะแพทยศาสตร์',
-              tel: tel.trim(),
+              tel: cleanTel,
             }),
           });
 
@@ -109,7 +133,12 @@ export default function LoginPage() {
         </CardHeader>
 
         <CardContent className="pt-4">
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form
+            key={isRegister ? 'register' : 'login'}
+            onSubmit={handleSubmit}
+            autoComplete="off"
+            className="space-y-4"
+          >
             {isRegister && (
               <>
                 <div>
@@ -118,7 +147,6 @@ export default function LoginPage() {
                     required
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder="เช่น นางสาวสุกานดา สัญชัยวุฒิ"
                     className="rounded-xl mt-1 bg-[#FFFDF9]"
                   />
                 </div>
@@ -134,14 +162,26 @@ export default function LoginPage() {
                     />
                   </div>
                   <div>
-                    <Label className="text-[#5C4E45]">เบอร์โทรศัพท์ *</Label>
+                    <Label className="text-[#5C4E45]">เบอร์โทรศัพท์ * (10 หลัก)</Label>
                     <Input
+                      type="tel"
+                      inputMode="numeric"
                       required
+                      minLength={10}
+                      maxLength={10}
+                      pattern="[0-9]{10}"
+                      title="กรุณากรอกเบอร์โทรศัพท์เป็นตัวเลข 10 หลักเท่านั้น"
                       value={tel}
-                      onChange={(e) => setTel(e.target.value)}
-                      placeholder="08x-xxx-xxxx"
+                      onChange={(e) => setTel(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                      placeholder="0812345678"
+                      autoComplete="off"
                       className="rounded-xl mt-1 bg-[#FFFDF9]"
                     />
+                    {tel.length > 0 && tel.length < 10 && (
+                      <p className="text-[11px] text-[#B84327] mt-1">
+                        กรุณากรอกให้ครบ 10 หลัก ({tel.length}/10)
+                      </p>
+                    )}
                   </div>
                 </div>
               </>
@@ -150,10 +190,17 @@ export default function LoginPage() {
             <div>
               <Label className="text-[#5C4E45]">อีเมล (@kku.ac.th หรือ @gmail.com)</Label>
               <Input
+                id={isRegister ? 'register-email' : 'login-email'}
+                name={isRegister ? 'register-email' : 'email'}
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                autoComplete={isRegister ? 'off' : 'email'}
+                readOnly={isRegister && !registerEditable}
+                onFocus={() => {
+                  if (isRegister) setRegisterEditable(true);
+                }}
                 placeholder="name@kku.ac.th หรือ name@gmail.com"
                 className="rounded-xl mt-1 bg-[#FFFDF9]"
               />
@@ -162,11 +209,18 @@ export default function LoginPage() {
             <div>
               <Label className="text-[#5C4E45]">รหัสผ่าน (อย่างน้อย 6 ตัวอักษร)</Label>
               <Input
+                id={isRegister ? 'register-password' : 'login-password'}
+                name={isRegister ? 'register-password' : 'password'}
                 type="password"
                 required
                 minLength={6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                autoComplete={isRegister ? 'new-password' : 'current-password'}
+                readOnly={isRegister && !registerEditable}
+                onFocus={() => {
+                  if (isRegister) setRegisterEditable(true);
+                }}
                 placeholder="••••••••"
                 className="rounded-xl mt-1 bg-[#FFFDF9]"
               />
@@ -184,7 +238,7 @@ export default function LoginPage() {
           <div className="mt-5 text-center space-y-2.5">
             <button
               type="button"
-              onClick={() => setIsRegister(!isRegister)}
+              onClick={handleToggleMode}
               className="text-sm text-[#8C7A6E] hover:text-[#F08A5D] underline transition-colors block mx-auto"
             >
               {isRegister ? 'มีบัญชีอยู่แล้ว? กลับไปเข้าสู่ระบบ' : 'ยังไม่มีบัญชี? ลงทะเบียนผู้ใช้งานใหม่'}

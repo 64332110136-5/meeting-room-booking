@@ -51,7 +51,7 @@ model MeetingRoom {
   createdAt         DateTime               @default(now())
   deletedAt         DateTime?
   bookings          Booking[]
-  roomEquipments    MeetingRoomEquipment[]
+  roomEquipment     MeetingRoomEquipment?
 }
 
 model Equipment {
@@ -60,24 +60,15 @@ model Equipment {
   unit           String                 @default("ชิ้น")
   createdAt      DateTime               @default(now())
   updatedAt      DateTime               @updatedAt
-  roomEquipments MeetingRoomEquipment[]
 }
 
 model MeetingRoomEquipment {
-  id          BigInt          @id @default(autoincrement())
-  roomId      BigInt
-  equipmentId BigInt
-  quantity    Int             @default(1)
-  status      EquipmentStatus @default(AVAILABLE)
-  note        String?
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
-  room        MeetingRoom     @relation(fields: [roomId], references: [id], onDelete: Cascade, onUpdate: Cascade)
-  equipment   Equipment       @relation(fields: [equipmentId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-
-  @@unique([roomId, equipmentId])
-  @@index([roomId])
-  @@index([equipmentId])
+  id        BigInt      @id @default(autoincrement())
+  roomId    BigInt      @unique
+  items     Json        @default("[]")
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  room      MeetingRoom @relation(fields: [roomId], references: [id], onDelete: Cascade, onUpdate: Cascade)
 }
 
 model Booking {

@@ -48,6 +48,7 @@ import {
   Clock,
   Package,
   PackagePlus,
+  Check,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -778,6 +779,73 @@ export default function AdminManagePage() {
     setEditingIndex(null);
   };
 
+  type RoomEquipmentOption = {
+    key: string;
+    name: string;
+    quantity?: number;
+    unit?: string;
+  };
+
+  const getRoomEquipmentOptions = (room: RoomType | null): RoomEquipmentOption[] => {
+    if (!room) return [];
+
+    if (Array.isArray(room.roomEquipments) && room.roomEquipments.length > 0) {
+      const seen = new Set<string>();
+      const options: RoomEquipmentOption[] = [];
+
+      for (const re of room.roomEquipments) {
+        const item = re as unknown as {
+          id?: string;
+          equipmentId?: string;
+          quantity?: number;
+          name?: string;
+          unit?: string;
+          equipment?: { id?: string; name?: string; unit?: string };
+        };
+        const rawName = (item.equipment?.name ?? item.name ?? '').trim();
+        if (!rawName || seen.has(rawName)) continue;
+
+        seen.add(rawName);
+        options.push({
+          key: String(item.equipmentId ?? item.id ?? rawName),
+          name: rawName,
+          quantity: item.quantity,
+          unit: item.equipment?.unit ?? item.unit,
+        });
+      }
+
+      if (options.length > 0) return options;
+    }
+
+    if (Array.isArray(room.equipments) && room.equipments.length > 0) {
+      const seen = new Set<string>();
+      return room.equipments
+        .map((item) => String(item).trim())
+        .filter(Boolean)
+        .map((item) => item.replace(/\s*\(\d+\s*[^)]+\)$/, '').trim() || item)
+        .filter((name) => {
+          if (seen.has(name)) return false;
+          seen.add(name);
+          return true;
+        })
+        .map((name) => ({ key: name, name }));
+    }
+
+    return [];
+  };
+
+  const isEquipmentDamagedChecked = (eqName: string) =>
+    equipModal.items.some((item) => item.trim() === eqName);
+
+  const toggleDamagedEquipment = (eqName: string) => {
+    setEquipModal((prev) => ({
+      ...prev,
+      items: prev.items.some((item) => item.trim() === eqName)
+        ? prev.items.filter((item) => item.trim() !== eqName)
+        : [...prev.items, eqName],
+    }));
+  };
+
   const saveEquipList = () => {
     if (!equipModal.room) return;
     const label = equipModal.type === 'equipments' ? 'อุปกรณ์ภายในห้อง' : 'อุปกรณ์ที่เสีย/ชำรุด';
@@ -1062,11 +1130,12 @@ export default function AdminManagePage() {
 
             <div>
               <Label className="text-xs text-[#6D5D53]">วันที่จอง</Label>
-              <Input
-                type="date"
+              <ThaiDatePicker
                 value={searchDate}
-                onChange={(e) => setSearchDate(e.target.value)}
-                className="rounded-xl mt-1 bg-white"
+                onChange={setSearchDate}
+                holidays={holidays}
+                allowClear
+                placeholder="เลือกวันที่จอง..."
               />
             </div>
 
@@ -2110,18 +2179,17 @@ export default function AdminManagePage() {
               </Select>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <Label className="text-xs">วันที่ใช้ห้อง *</Label>
-                <Input
-                  type="date"
-                  required
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="sm:col-span-3">
+                <Label className="text-xs mb-1 block">วันที่ใช้ห้อง *</Label>
+                <ThaiDatePicker
                   value={editForm.date}
-                  onChange={(e) => setEditForm((p) => ({ ...p, date: e.target.value }))}
-                  className="rounded-xl mt-1 bg-white text-xs"
+                  onChange={(val) => setEditForm((p) => ({ ...p, date: val }))}
+                  holidays={holidays}
+                  placeholder="คลิกเลือกวันที่จากปฏิทิน..."
                 />
               </div>
-              <div>
+              <div className="sm:col-span-1">
                 <Label className="text-xs">เวลาเริ่ม *</Label>
                 <Input
                   type="time"
@@ -2131,7 +2199,7 @@ export default function AdminManagePage() {
                   className="rounded-xl mt-1 bg-white text-xs"
                 />
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <Label className="text-xs">เวลาสิ้นสุด *</Label>
                 <Input
                   type="time"
@@ -2465,6 +2533,80 @@ export default function AdminManagePage() {
           </DialogHeader>
 
           <div className="space-y-3 py-2">
+            {equipModal.type === 'damagedList' && (() => {
+              const roomEqOptions = getRoomEquipmentOptions(equipModal.room);
+              const checkedCount = roomEqOptions.filter((eq) =>
+                isEquipmentDamagedChecked(eq.name)
+              ).length;
+
+              return (
+                <div className="space-y-2 pb-3 border-b border-[#F3EAE0]">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#6D5D53]">
+                      เลือกอุปกรณ์ที่เสีย/ชำรุดภายในห้องนี้
+                    </p>
+                    {checkedCount > 0 && (
+                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#FFF3EC] text-[#D96B3E] border border-[#F08A5D]/30">
+                        เลือกแล้ว {checkedCount} รายการ
+                      </span>
+                    )}
+                  </div>
+
+                  {roomEqOptions.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-[#EBDCCB] bg-[#FDF8F3] px-3 py-2.5 text-xs text-[#8C7A6E]">
+                      ห้องนี้ยังไม่มีรายการอุปกรณ์ที่เพิ่มไว้ สามารถพิมพ์ระบุอาการเสียในช่องด้านล่างได้เลย
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1">
+                      {roomEqOptions.map((eq) => {
+                        const checked = isEquipmentDamagedChecked(eq.name);
+                        return (
+                          <button
+                            key={eq.key}
+                            type="button"
+                            onClick={() => toggleDamagedEquipment(eq.name)}
+                            aria-pressed={checked}
+                            className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs transition-all ${
+                              checked
+                                ? 'bg-[#FFF3EC] border-[#F08A5D] text-[#B84E24] font-medium'
+                                : 'bg-white border-[#EBDCCB] text-[#4A403A] hover:border-[#F08A5D]/60 hover:bg-[#FFF9F4]'
+                            }`}
+                          >
+                            <span
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                checked
+                                  ? 'bg-[#F08A5D] border-[#F08A5D] text-white'
+                                  : 'bg-white border-[#D9C7B6]'
+                              }`}
+                            >
+                              {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                            </span>
+
+                            <span className="truncate flex-1">{eq.name}</span>
+
+                            {eq.quantity && eq.quantity > 1 && (
+                              <span
+                                className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded-full ${
+                                  checked
+                                    ? 'bg-[#F08A5D]/15 text-[#B84E24]'
+                                    : 'bg-[#FAF3EB] text-[#8C7A6E]'
+                                }`}
+                              >
+                                ×{eq.quantity}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <p className="text-[11px] text-[#9E8E82] pt-1">
+                    หรือพิมพ์เพิ่ม / แก้ไขรายละเอียดอาการเสียเพิ่มเติมด้านล่าง
+                  </p>
+                </div>
+              );
+            })()}
             <div className="flex gap-2">
               <Input
                 value={equipItemInput}
